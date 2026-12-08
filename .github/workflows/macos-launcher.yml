@@ -5,12 +5,6 @@ on:
   push:
     tags:
       - "v*"
-    paths:
-      - "Launcher/FifaStreetLauncher.macOS/**"
-      - "Launcher/FifaStreetLauncher/ui/**"
-      - "Installer/BuildFifaStreet.sh"
-      - "Installer/PackageMacApp.sh"
-      - ".github/workflows/macos-launcher.yml"
 
 permissions:
   contents: write
@@ -63,16 +57,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "ReStreet macOS $TAG" --notes "Standalone single-click ReStreet.app launcher for macOS (Apple Silicon & Intel).
+          NOTES=$(sed 's/^          //' <<'EOF'
+          ## ReStreet for macOS — Standalone Single-Click Launcher
 
-### Downloads
-- **Apple Silicon (M1/M2/M3/M4):** \`ReStreet-macOS-osx-arm64.dmg\` (drag \`ReStreet.app\` to Applications) or \`ReStreet-macOS-osx-arm64.zip\`
-- **Intel Mac:** \`ReStreet-macOS-osx-x64.zip\`
+          Run **FIFA Street (2012)** natively on Apple Silicon (`arm64`) and Intel (`x86_64`) Macs via **ReXGlue + Vulkan (MoltenVK)**, or via **CrossOver / Whisky / Wine** fallback.
 
-### Requirements
-- Your own **FIFA Street (2012) Xbox 360 ISO** (must contain \`default.xex\`)
-- For native macOS build: Xcode Command Line Tools + \`brew install cmake ninja\`
-- Or CrossOver / Whisky / Wine if running the Windows build"
+          ### Downloads
+          - **Apple Silicon (M1 / M2 / M3 / M4):** `ReStreet-macOS-osx-arm64.dmg` (drag `ReStreet.app` to Applications) or `ReStreet-macOS-osx-arm64.zip`
+          - **Intel Mac (`x86_64`):** `ReStreet-macOS-osx-x64.zip`
+          - Verify integrity with the matching `.sha256` checksum files.
+
+          ### What's Included
+          - **Standalone Single-Click `ReStreet.app`**: Native macOS Cocoa / `WKWebView` launcher with embedded build scripts and templates — no manual `git clone` required.
+          - **Native macOS Game Build (`ReXGlue + MoltenVK`)**: Automatically compiles ReXGlue, `extract-xiso`, and recompiled native macOS binaries (`Binaries/fifastreet` + `.dylib` modules) from your Xbox 360 ISO.
+          - **macOS Hardware Integration**: Native `system_profiler` display/GPU detection, Cocoa file pickers, `~/Applications/ReStreet.app` shortcut creation, and CrossOver / Whisky / Wine support.
+
+          ### Requirements
+          1. Your own legal **FIFA Street (2012) Xbox 360 ISO** (must contain `default.xex` — Original Xbox 2005 `default.xbe` discs are not supported).
+          2. For native macOS compilation:
+             - Xcode Command Line Tools (`xcode-select --install`)
+             - `brew install cmake ninja`
+          3. ~12 GB of free disk space.
+
+          ### Quick Start
+          1. Download and open `ReStreet-macOS-osx-arm64.dmg` (or unzip `ReStreet-macOS-osx-x64.zip` on Intel).
+          2. Double-click **`ReStreet.app`** (if macOS Gatekeeper warns on first launch, right-click `ReStreet.app` → **Open**).
+          3. Select your **FIFA Street (2012) Xbox 360 ISO**, choose an install folder (e.g. `~/Games/ReStreet`), enter your online name, and click **Install ReStreet**.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
+          else
+            gh release create "$TAG" --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
           fi
           gh release upload "$TAG" artifacts/* --clobber
