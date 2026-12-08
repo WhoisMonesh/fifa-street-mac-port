@@ -1,0 +1,78 @@
+name: Build and release macOS launcher
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    paths:
+      - "Launcher/FifaStreetLauncher.macOS/**"
+      - "Launcher/FifaStreetLauncher/ui/**"
+      - "Installer/BuildFifaStreet.sh"
+      - "Installer/PackageMacApp.sh"
+      - ".github/workflows/macos-launcher.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Package standalone ReStreet.app (${{ matrix.rid }})
+        run: |
+          chmod +x Installer/BuildFifaStreet.sh Installer/PackageMacApp.sh
+          if [ "${{ matrix.rid }}" = "osx-arm64" ]; then
+            ./Installer/PackageMacApp.sh --rid "${{ matrix.rid }}" --output-dir dist/release-mac
+          else
+            ./Installer/PackageMacApp.sh --rid "${{ matrix.rid }}" --output-dir dist/release-mac --no-dmg
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReStreet-macOS-${{ matrix.rid }}
+          path: dist/release-mac/ReStreet-macOS-${{ matrix.rid }}.*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "ReStreet macOS $TAG" --notes "Standalone single-click ReStreet.app launcher for macOS (Apple Silicon & Intel).
+
+### Downloads
+- **Apple Silicon (M1/M2/M3/M4):** \`ReStreet-macOS-osx-arm64.dmg\` (drag \`ReStreet.app\` to Applications) or \`ReStreet-macOS-osx-arm64.zip\`
+- **Intel Mac:** \`ReStreet-macOS-osx-x64.zip\`
+
+### Requirements
+- Your own **FIFA Street (2012) Xbox 360 ISO** (must contain \`default.xex\`)
+- For native macOS build: Xcode Command Line Tools + \`brew install cmake ninja\`
+- Or CrossOver / Whisky / Wine if running the Windows build"
+          fi
+          gh release upload "$TAG" artifacts/* --clobber
