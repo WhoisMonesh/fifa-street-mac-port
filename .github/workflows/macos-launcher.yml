@@ -85,9 +85,9 @@ jobs:
           3. Select your **FIFA Street (2012) Xbox 360 ISO**, choose an install folder (e.g. `~/Games/ReStreet`), enter your online name, and click **Install ReStreet**.
           EOF
           )
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "${{ github.repository }}" --latest --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
           else
-            gh release create "$TAG" --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
+            gh release create "$TAG" -R "${{ github.repository }}" --latest --title "ReStreet macOS ($TAG) — Standalone Single-Click App" --notes "$NOTES"
           fi
-          gh release upload "$TAG" artifacts/* --clobber
+          gh release upload "$TAG" -R "${{ github.repository }}" artifacts/* --clobber
