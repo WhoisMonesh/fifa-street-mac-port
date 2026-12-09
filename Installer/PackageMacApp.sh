@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 RID="osx-arm64"
 OUTPUT_DIR="$REPO_ROOT/dist/release-mac"
-VERSION="2.1.4"
+VERSION="2.1.5"
 CREATE_DMG=1
 
 while [[ $# -gt 0 ]]; do

@@ -4,6 +4,11 @@ namespace FifaStreetLauncher.MacOS;
 
 internal static class InstallFolder
 {
+    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static string SavedPathFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "ReStreet", "install-path.txt");
+
     public static string? Find()
     {
         foreach (string dir in new[]
@@ -19,7 +24,35 @@ internal static class InstallFolder
             string full = Path.GetFullPath(dir);
             if (IsInstall(full)) return full;
         }
+        try
+        {
+            if (File.Exists(SavedPathFile))
+            {
+                string saved = File.ReadAllText(SavedPathFile).Trim();
+                if (!string.IsNullOrEmpty(saved))
+                {
+                    string full = Path.GetFullPath(saved);
+                    if (IsInstall(full)) return full;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine(ex.Message); }
+
+        string defaultGames = Path.Combine(Home, "Games", "ReStreet");
+        if (IsInstall(defaultGames)) return defaultGames;
+
         return null;
+    }
+
+    public static void Save(string dir)
+    {
+        try
+        {
+            string? parent = Path.GetDirectoryName(SavedPathFile);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            File.WriteAllText(SavedPathFile, Path.GetFullPath(dir));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine(ex.Message); }
     }
 
     public static bool HasNativeBinary(string dir) => File.Exists(Path.Combine(dir, "Binaries", "fifastreet"));

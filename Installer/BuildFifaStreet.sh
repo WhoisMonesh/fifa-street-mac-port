@@ -78,7 +78,12 @@ fi
 
 if [[ -z "$JOBS" ]]; then
     NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-    JOBS=$(( NCPU > 4 ? 4 : NCPU ))
+    MEM_BYTES="$(sysctl -n hw.memsize 2>/dev/null || echo 17179869184)"
+    if [[ "$MEM_BYTES" -le 8589934592 ]]; then
+        JOBS=2
+    else
+        JOBS=$(( NCPU > 4 ? 4 : NCPU ))
+    fi
 fi
 
 for tool in git cmake ninja clang clang++; do
@@ -118,7 +123,7 @@ if [[ -n "$ISO_PATH" ]]; then
         if [[ ! -d "$XISO_SRC/.git" ]]; then
             git clone --depth 1 https://github.com/XboxDev/extract-xiso.git "$XISO_SRC"
         fi
-        cmake -S "$XISO_SRC" -B "$XISO_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev
+        cmake -S "$XISO_SRC" -B "$XISO_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-author -Wno-deprecated
         cmake --build "$XISO_BUILD" --parallel "$JOBS"
         TOOLS_DEST="$WORK_HOME/tools"
         if [[ -w "$SCRIPT_DIR" ]]; then
@@ -183,13 +188,13 @@ fi
 
 if ! git -C "$REXGLUE_DIR" apply --reverse --check "$REPO_ROOT/patches/rexglue-local-changes.patch" >/dev/null 2>&1; then
     echo "[30%] Applying ReXGlue macOS/project patch..."
-    git -C "$REXGLUE_DIR" apply "$REPO_ROOT/patches/rexglue-local-changes.patch"
+    git -C "$REXGLUE_DIR" apply --whitespace=nowarn "$REPO_ROOT/patches/rexglue-local-changes.patch"
 fi
 
 if [[ "$REBUILD_SDK" -eq 1 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" || ! -f "$SDK_INSTALL_DIR/lib/librexruntime.dylib" ]]; then
     if [[ "$SKIP_SDK_BUILD" -eq 0 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" ]]; then
         echo "[32%] Building ReXGlue SDK for $PLATFORM..."
-        cmake -S "$REXGLUE_DIR" --preset "$PLATFORM" -Wno-dev
+        cmake -S "$REXGLUE_DIR" --preset "$PLATFORM" -Wno-author -Wno-deprecated
         cmake --build "$REXGLUE_DIR/out/build/$PLATFORM" --config Release --parallel "$JOBS"
         cmake --install "$REXGLUE_DIR/out/build/$PLATFORM" --config Release
     fi
@@ -227,13 +232,13 @@ out_directory_path = "generated/default"
 includes = []
 
 [[modules]]
-guest_path = "game:\\fifadllzf.xex.dll"
+guest_path = "game:\\\\fifadllzf.xex.dll"
 file_path = "$GAME_DATA/fifadllzf.xex.dll"
 out_directory_path = "generated/fifadllzf_xex"
 includes = ["config/fifadllzf_overrides.toml"]
 
 [[modules]]
-guest_path = "game:\\FootballCompEngzf.xex.dll"
+guest_path = "game:\\\\FootballCompEngzf.xex.dll"
 file_path = "$GAME_DATA/dlc/dlc_FootballCompEng/dlc/FootballCompEng/FootballCompEngzf.xex.dll"
 out_directory_path = "generated/FootballCompEngzf_xex"
 includes = ["config/footballcompeng_overrides.toml"]
@@ -241,20 +246,22 @@ EOF
 
 echo "[45%] Running ReXGlue code generation..."
 (cd "$WORK_PROJECT" && "$REXGLUE_BIN" --log-file "$WORKSPACE/codegen.log" codegen "$WORK_PROJECT/fifastreet_manifest.toml")
+touch "$WORK_PROJECT/generated/default/codegen.build.stamp"
 
 echo "[60%] Configuring CMake ($CMAKE_PRESET)..."
-cmake -S "$WORK_PROJECT" --preset "$CMAKE_PRESET" -DCMAKE_PREFIX_PATH="$SDK_INSTALL_DIR"
+cmake -S "$WORK_PROJECT" --preset "$CMAKE_PRESET" -DCMAKE_PREFIX_PATH="$SDK_INSTALL_DIR" -Wno-author -Wno-deprecated
 
 echo "[70%] Compiling FIFA Street native macOS binaries..."
 cmake --build "$WORK_PROJECT/out/build/$CMAKE_PRESET" --parallel "$JOBS"
 
 BUILD_OUT="$WORK_PROJECT/out/build/$CMAKE_PRESET"
-for artifact in \
-    "$BUILD_OUT/fifastreet" \
-    "$BUILD_OUT/fifastreet_fifadllzf_xex.dylib" \
-    "$BUILD_OUT/fifastreet_FootballCompEngzf_xex.dylib"; do
-    if [[ ! -f "$artifact" ]]; then
-        echo "ERROR: Expected build artifact missing: $artifact" >&2
+if [[ ! -f "$BUILD_OUT/fifastreet" ]]; then
+    echo "ERROR: Expected build artifact missing: $BUILD_OUT/fifastreet" >&2
+    exit 1
+fi
+for mod in fifastreet_fifadllzf_xex fifastreet_FootballCompEngzf_xex; do
+    if [[ ! -f "$BUILD_OUT/lib${mod}.dylib" && ! -f "$BUILD_OUT/${mod}.dylib" ]]; then
+        echo "ERROR: Expected guest module missing: $BUILD_OUT/lib${mod}.dylib" >&2
         exit 1
     fi
 done

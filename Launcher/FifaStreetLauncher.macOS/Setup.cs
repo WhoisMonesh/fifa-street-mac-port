@@ -217,6 +217,7 @@ internal sealed partial class Setup : IPageHost
                 MacAppBundle.Create(Path.Combine(macDir, "restreet-launcher"), target);
             }
             EnsureOnlineConfig();
+            InstallFolder.Save(target);
             Step("ReStreet is installed. Press PLAY to open the launcher.", 100);
             lock (sync) done = true;
         }

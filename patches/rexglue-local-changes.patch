@@ -794,6 +794,23 @@ index 68274d27..5706b1e7 100644
  //=============================================================================
  // Flush Mode
  //=============================================================================
+diff --git a/resources/templates/codegen/register_cpp.inja b/resources/templates/codegen/register_cpp.inja
+index 0be31c41..731fb640 100644
+--- a/resources/templates/codegen/register_cpp.inja
++++ b/resources/templates/codegen/register_cpp.inja
+@@ -17,8 +17,10 @@ void ReXModule_Register(rex::runtime::IModuleRegistrar* registrar) {
+ {% else %}
+ void {{ project }}_RegisterFunctions(rex::runtime::IModuleRegistrar* registrar) {
+ {% endif %}
+-{% for fn in functions %}{% if not fn.below_code_base or fn.is_import %}  registrar->SetFunction({{ fn.address }}, {{ fn.name }});
+-{% endif %}{% endfor %}}
++  for (const PPCFuncMapping* m = PPCFuncMappings; m->host != nullptr; ++m) {
++    registrar->SetFunction(static_cast<uint32_t>(m->guest), m->host);
++  }
++}
+ 
+ {% if is_dll %}
+ // The runtime uses this baked layout for the dispatch table. It must match the
 diff --git a/src/codegen/builders/context.cpp b/src/codegen/builders/context.cpp
 index f78e0d8f..fff103aa 100644
 --- a/src/codegen/builders/context.cpp
@@ -1641,6 +1658,97 @@ index ae72b7ae..71817656 100644
    return guest_tick_count;
  }
  
+diff --git a/src/core/dynlib_posix.cpp b/src/core/dynlib_posix.cpp
+index fcfd6c95..07364ae9 100644
+--- a/src/core/dynlib_posix.cpp
++++ b/src/core/dynlib_posix.cpp
+@@ -4,9 +4,41 @@
+ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+ 
+ #include <dlfcn.h>
++#include <string>
++#include <vector>
++#if REX_PLATFORM_MAC
++#include <mach-o/dyld.h>
++#else
++#include <unistd.h>
++#endif
+ 
+ namespace rex::platform {
+ 
++namespace {
++
++std::filesystem::path GetExecutableDir() {
++#if REX_PLATFORM_MAC
++  uint32_t size = 0;
++  _NSGetExecutablePath(nullptr, &size);
++  if (size > 0) {
++    std::string buf(size, '\0');
++    if (_NSGetExecutablePath(buf.data(), &size) == 0) {
++      return std::filesystem::path(buf.c_str()).parent_path();
++    }
++  }
++#else
++  char buf[4096];
++  ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
++  if (len > 0) {
++    buf[len] = '\0';
++    return std::filesystem::path(buf).parent_path();
++  }
++#endif
++  return {};
++}
++
++}  // namespace
++
+ DynamicLibrary::~DynamicLibrary() {
+   Close();
+ }
+@@ -28,7 +60,43 @@ bool DynamicLibrary::Load(const std::filesystem::path& path, SymbolResolution mo
+   Close();
+   int flags = (mode == SymbolResolution::kImmediate) ? RTLD_NOW : RTLD_LAZY;
+   handle_ = dlopen(path.c_str(), flags);
+-  return handle_ != nullptr;
++  if (handle_ != nullptr) {
++    return true;
++  }
++
++  // Match Windows LoadLibrary behavior when callers pass a bare module name
++  // (e.g. "fifastreet_fifadllzf_xex") by probing standard POSIX prefixes/suffixes
++  // both directly and beside the host executable.
++  std::vector<std::filesystem::path> candidates;
++  if (!path.has_extension()) {
++    const std::string name = path.filename().string();
++    const std::filesystem::path dir = path.parent_path();
++#if REX_PLATFORM_MAC
++    constexpr const char* kExt = ".dylib";
++#else
++    constexpr const char* kExt = ".so";
++#endif
++    candidates.push_back(dir / ("lib" + name + kExt));
++    candidates.push_back(dir / (name + kExt));
++  } else {
++    candidates.push_back(path);
++  }
++
++  const std::filesystem::path exe_dir = GetExecutableDir();
++  for (const auto& candidate : candidates) {
++    handle_ = dlopen(candidate.c_str(), flags);
++    if (handle_ != nullptr) {
++      return true;
++    }
++    if (!exe_dir.empty() && candidate.is_relative()) {
++      const auto beside_exe = exe_dir / candidate;
++      handle_ = dlopen(beside_exe.c_str(), flags);
++      if (handle_ != nullptr) {
++        return true;
++      }
++    }
++  }
++  return false;
+ }
+ 
+ void DynamicLibrary::Close() {
 diff --git a/src/core/perf/counter.cpp b/src/core/perf/counter.cpp
 index 536009e1..97f15f4b 100644
 --- a/src/core/perf/counter.cpp

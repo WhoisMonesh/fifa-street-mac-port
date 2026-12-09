@@ -76,6 +76,27 @@ if(TARGET fifastreet_FootballCompEngzf_xex)
     endif()
 endif()
 
+# Registration tables (several MB of one-time SetFunction calls) take 30+ minutes
+# to optimize at -O2 in Clang for zero runtime gain; compile them at -O0.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    foreach(_reg_file IN ITEMS
+        generated/default/fifastreet_register.cpp
+        generated/default/fifastreet_init.cpp
+        generated/fifadllzf_xex/fifastreet_register.cpp
+        generated/fifadllzf_xex/fifastreet_init.cpp
+        generated/FootballCompEngzf_xex/fifastreet_register.cpp
+        generated/FootballCompEngzf_xex/fifastreet_init.cpp
+    )
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_reg_file}")
+            set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/${_reg_file}"
+                PROPERTIES
+                    SKIP_PRECOMPILE_HEADERS ON
+                    COMPILE_OPTIONS "-O0"
+            )
+        endif()
+    endforeach()
+endif()
+
 if(APPLE)
     foreach(_t IN ITEMS fifastreet fifastreet_fifadllzf_xex fifastreet_FootballCompEngzf_xex)
         if(TARGET ${_t})
