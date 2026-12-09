@@ -98,33 +98,7 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 BINARIES_DIR="$OUTPUT_DIR/Binaries"
 GAME_OUT_DIR="$OUTPUT_DIR/Game"
 
-echo "[5%] Checking ReXGlue SDK ($PLATFORM)..."
-if [[ ! -d "$REXGLUE_DIR/.git" ]]; then
-    echo "[8%] Cloning ReXGlue SDK..."
-    git clone --recursive https://github.com/rexglue/rexglue-sdk.git "$REXGLUE_DIR"
-    git -C "$REXGLUE_DIR" checkout "$REXGLUE_COMMIT"
-    git -C "$REXGLUE_DIR" submodule update --init --recursive
-    git -C "$REXGLUE_DIR" apply "$REPO_ROOT/patches/rexglue-local-changes.patch"
-fi
-
-if [[ "$REBUILD_SDK" -eq 1 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" || ! -f "$SDK_INSTALL_DIR/lib/librexruntime.dylib" ]]; then
-    if [[ "$SKIP_SDK_BUILD" -eq 0 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" ]]; then
-        echo "[12%] Building ReXGlue SDK for $PLATFORM..."
-        cmake -S "$REXGLUE_DIR" --preset "$PLATFORM" -Wno-dev
-        cmake --build "$REXGLUE_DIR/out/build/$PLATFORM" --config Release --parallel "$JOBS"
-        cmake --install "$REXGLUE_DIR/out/build/$PLATFORM" --config Release
-    fi
-fi
-
-REXGLUE_BIN="$SDK_INSTALL_DIR/bin/rexglue"
-if [[ ! -x "$REXGLUE_BIN" ]]; then
-    REXGLUE_BIN="$REXGLUE_DIR/out/$PLATFORM/Release/rexglue"
-fi
-if [[ ! -x "$REXGLUE_BIN" ]]; then
-    echo "ERROR: ReXGlue code generator not found after build." >&2
-    exit 1
-fi
-
+echo "[5%] Checking input game files..."
 if [[ -n "$ISO_PATH" ]]; then
     if [[ ! -f "$ISO_PATH" ]]; then
         echo "ERROR: ISO not found: $ISO_PATH" >&2
@@ -138,7 +112,7 @@ if [[ -n "$ISO_PATH" ]]; then
         EXTRACT_XISO="$(command -v extract-xiso || true)"
     fi
     if [[ -z "$EXTRACT_XISO" ]]; then
-        echo "[18%] Building extract-xiso for macOS..."
+        echo "[8%] Building extract-xiso for macOS..."
         XISO_SRC="$WORK_HOME/build/extract-xiso-src"
         XISO_BUILD="$WORK_HOME/build/extract-xiso-build"
         if [[ ! -d "$XISO_SRC/.git" ]]; then
@@ -155,14 +129,20 @@ if [[ -n "$ISO_PATH" ]]; then
         chmod +x "$TOOLS_DEST/extract-xiso"
         EXTRACT_XISO="$TOOLS_DEST/extract-xiso"
     fi
-    echo "[22%] Extracting Xbox 360 ISO to $GAME_OUT_DIR..."
+    echo "[12%] Verifying ISO contents..."
+    ISO_LIST="$("$EXTRACT_XISO" -l "$ISO_PATH" 2>&1 || true)"
+    if printf '%s\n' "$ISO_LIST" | grep -qiE '(^|/)default\.xbe\b' && ! printf '%s\n' "$ISO_LIST" | grep -qiE '(^|/)default\.xex\b'; then
+        echo "ERROR: Found default.xbe (Original Xbox game). ReStreet requires the Xbox 360 ISO of FIFA Street (2012) containing default.xex." >&2
+        exit 1
+    fi
+    echo "[15%] Extracting Xbox 360 ISO to $GAME_OUT_DIR..."
     mkdir -p "$GAME_OUT_DIR"
     "$EXTRACT_XISO" -x -d "$GAME_OUT_DIR" "$ISO_PATH"
     GAME_DATA="$GAME_OUT_DIR"
 else
     GAME_DATA="$(cd "$GAME_DATA" && pwd)"
     if [[ "$GAME_DATA" != "$GAME_OUT_DIR" ]]; then
-        echo "[22%] Linking/copying GameData..."
+        echo "[15%] Copying GameData..."
         mkdir -p "$GAME_OUT_DIR"
         cp -Rn "$GAME_DATA/"* "$GAME_OUT_DIR/" || true
         GAME_DATA="$GAME_OUT_DIR"
@@ -183,6 +163,46 @@ for required in \
         exit 1
     fi
 done
+
+echo "[25%] Checking ReXGlue SDK ($PLATFORM)..."
+if [[ ! -d "$REXGLUE_DIR/.git" ]]; then
+    echo "[26%] Cloning ReXGlue SDK..."
+    rm -rf "$REXGLUE_DIR"
+    git clone https://github.com/rexglue/rexglue-sdk.git "$REXGLUE_DIR"
+fi
+
+if [[ "$(git -C "$REXGLUE_DIR" rev-parse HEAD 2>/dev/null || true)" != "$REXGLUE_COMMIT" ]]; then
+    echo "[27%] Checking out pinned ReXGlue commit..."
+    git -C "$REXGLUE_DIR" checkout --force "$REXGLUE_COMMIT"
+fi
+
+if [[ ! -e "$REXGLUE_DIR/thirdparty/moltenvk/.git" ]] || [[ ! -e "$REXGLUE_DIR/thirdparty/sdl3/.git" ]]; then
+    echo "[28%] Initializing ReXGlue submodules..."
+    git -C "$REXGLUE_DIR" submodule update --init --recursive
+fi
+
+if ! git -C "$REXGLUE_DIR" apply --reverse --check "$REPO_ROOT/patches/rexglue-local-changes.patch" >/dev/null 2>&1; then
+    echo "[30%] Applying ReXGlue macOS/project patch..."
+    git -C "$REXGLUE_DIR" apply "$REPO_ROOT/patches/rexglue-local-changes.patch"
+fi
+
+if [[ "$REBUILD_SDK" -eq 1 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" || ! -f "$SDK_INSTALL_DIR/lib/librexruntime.dylib" ]]; then
+    if [[ "$SKIP_SDK_BUILD" -eq 0 || ! -x "$SDK_INSTALL_DIR/bin/rexglue" ]]; then
+        echo "[32%] Building ReXGlue SDK for $PLATFORM..."
+        cmake -S "$REXGLUE_DIR" --preset "$PLATFORM" -Wno-dev
+        cmake --build "$REXGLUE_DIR/out/build/$PLATFORM" --config Release --parallel "$JOBS"
+        cmake --install "$REXGLUE_DIR/out/build/$PLATFORM" --config Release
+    fi
+fi
+
+REXGLUE_BIN="$SDK_INSTALL_DIR/bin/rexglue"
+if [[ ! -x "$REXGLUE_BIN" ]]; then
+    REXGLUE_BIN="$REXGLUE_DIR/out/$PLATFORM/Release/rexglue"
+fi
+if [[ ! -x "$REXGLUE_BIN" ]]; then
+    echo "ERROR: ReXGlue code generator not found after build." >&2
+    exit 1
+fi
 
 if [[ -z "$WORKSPACE" ]]; then
     WORKSPACE="$WORK_HOME/build/mac-recomp-$ARCH"

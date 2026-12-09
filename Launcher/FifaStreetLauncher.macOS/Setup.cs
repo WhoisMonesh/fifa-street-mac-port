@@ -274,7 +274,7 @@ internal sealed partial class Setup : IPageHost
         if (process.ExitCode != 0 || !InstallFolder.HasNativeBinary(target))
         {
             string? explicitErr = stderrLines.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal));
-            string detail = explicitErr ?? stderrLines.LastOrDefault() ?? "check build log.";
+            string detail = explicitErr ?? (stderrLines.Count > 0 ? string.Join(" ", stderrLines.TakeLast(4)) : "check build log.");
             throw new InvalidOperationException("Native macOS build failed: " + detail);
         }
     }
