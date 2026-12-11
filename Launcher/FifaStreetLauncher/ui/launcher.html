@@ -505,10 +505,11 @@ body.deck .old-only,body:not(.deck) .deck-only{display:none!important}
     <div class="regions" id="regions"></div>
     <div class="sec">ACCOUNT</div>
     <div class="grid2">
-      <div class="field"><label>ONLINE NAME</label><input id="oname" readonly></div>
+      <div class="field"><label>ONLINE NAME</label><div class="row" style="gap:8px;flex-wrap:nowrap"><input id="oname" maxlength="15" style="flex:1;min-width:0" readonly><button class="btn" type="button" id="onameSave" style="display:none;flex:none">Save</button></div></div>
       <div class="field"><label>STATUS</label><input id="ostatus" readonly></div>
     </div>
-    <p class="sub" style="margin-top:10px">To change your online name, run the online patch again.</p>
+    <p class="sub" id="onameNote" role="status" style="margin-top:8px"></p>
+    <p class="sub" id="onameHint" style="margin-top:10px">To change your online name, run the online patch again.</p>
   </div></section>
   <section class="page" id="p-display"><div class="panel">
     <h2>Display</h2><p class="sub">Screen, refresh rate and language.</p>
@@ -826,9 +827,21 @@ function render(s) {
   if (s.version) $('ver').textContent = s.version;
   const o = s.online;
   if (o) {
-    $('mename').textContent = o.name; $('meav').textContent = (o.name || '?')[0].toUpperCase(); $('oname').value = o.name;
+    const hasName = o.configured !== false && !!o.name;
     const cur = (o.servers || []).find(x => x.address === o.server);
-    $('meserver').textContent = (cur ? cur.name : o.server) + ' server'; $('cServer').textContent = cur ? cur.name : o.server;
+    if (hasName) {
+      $('mename').textContent = o.name; $('meav').textContent = o.name[0].toUpperCase();
+      $('meserver').textContent = (cur ? cur.name : o.server) + ' server'; $('medot').style.background = '';
+    } else {
+      $('mename').textContent = 'Offline'; $('meav').textContent = '?';
+      $('meserver').textContent = 'Set online name'; $('medot').style.background = '#6b7280';
+    }
+    $('cServer').textContent = cur ? cur.name : o.server;
+    if (document.activeElement !== $('oname')) $('oname').value = o.name || '';
+    $('oname').readOnly = !o.canEditName;
+    $('oname').placeholder = o.canEditName ? '3 to 15 letters or numbers' : '';
+    $('onameSave').style.display = o.canEditName ? '' : 'none';
+    $('onameHint').textContent = o.canEditName ? '3 to 15 letters, numbers, spaces, _ or -. Friends and matches see this name.' : 'To change your online name, run the online patch again.';
     $('ostatus').value = o.status || '';
     $('regions').innerHTML = (o.servers || []).map(x => '<div class="region' + (x.address === o.server ? ' on' : '') + '" data-a="' + esc(x.address) + '">' +
       '<span class="ping">' + (x.ping >= 0 ? '<span class="dot"></span>' + x.ping + ' ms' : 'offline') + '</span><b>' + esc(x.name) + '</b><small>' +
@@ -837,6 +850,7 @@ function render(s) {
     if (cur) { $('cOnline').textContent = cur.online >= 0 ? cur.online : '–'; $('cPing').textContent = cur.ping >= 0 ? cur.ping + ' ms ping' : 'server offline'; }
   } else {
     $('mename').textContent = 'Offline'; $('meserver').textContent = 'Online patch not installed'; $('medot').style.background = '#6b7280';
+    $('oname').readOnly = true; $('onameSave').style.display = 'none';
   }
 }
 
@@ -1367,7 +1381,16 @@ setInterval(() => {
   }
 }, 3000);
 document.querySelector('[data-p=p-comp]').addEventListener('click', () => { compAt = {table: 0, tournaments: 0}; send({cmd: 'comp', action: 'me'}); });
-if (host) { host.addEventListener('message', e => !e.data ? 0 : e.data.type === 'social' ? renderSocial(e.data) : e.data.type === 'comp' ? renderComp(e.data) : e.data.type === 'saves' ? renderSaves(e.data) : e.data.type === 'key' ? renderKey(e.data) : e.data.type === 'perf' ? renderPerf(e.data) : e.data.type === 'perfHistory' ? renderHistory(e.data) : String(e.data.type).startsWith('update') ? renderUpdate(e.data) : render(e.data)); send({cmd: 'state'}); }
+function renderOnlineSaved(d) {
+  if (d.note !== undefined) { $('onameNote').textContent = d.note; $('onameNote').style.color = d.ok ? 'var(--green, #3fb950)' : 'var(--red)'; }
+}
+function saveOnlineProfile() {
+  const active = document.querySelector('.region.on');
+  send({cmd: 'onlineSave', name: $('oname').value, server: active ? active.dataset.a : ''});
+}
+$('onameSave').onclick = saveOnlineProfile;
+$('oname').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('oname').readOnly) { e.preventDefault(); saveOnlineProfile(); } });
+if (host) { host.addEventListener('message', e => !e.data ? 0 : e.data.type === 'social' ? renderSocial(e.data) : e.data.type === 'comp' ? renderComp(e.data) : e.data.type === 'saves' ? renderSaves(e.data) : e.data.type === 'key' ? renderKey(e.data) : e.data.type === 'onlineSaved' ? renderOnlineSaved(e.data) : e.data.type === 'perf' ? renderPerf(e.data) : e.data.type === 'perfHistory' ? renderHistory(e.data) : String(e.data.type).startsWith('update') ? renderUpdate(e.data) : render(e.data)); send({cmd: 'state'}); }
 // Controller (Steam Deck, Xbox pad): D-pad / left stick move the focus to the nearest control on screen, A presses it,
 // B closes a list or dialog (else goes back to Home), LB / RB step through the pages. Only while a pad is connected.
 const PAD = {A: 0, B: 1, LB: 4, RB: 5, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15};

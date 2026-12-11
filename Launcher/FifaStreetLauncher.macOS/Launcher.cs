@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace FifaStreetLauncher.MacOS;
 
@@ -25,8 +27,9 @@ internal sealed partial class Launcher : IPageHost
 
     private static readonly (string Name, string Address)[] Regions =
     {
-        ("Europe", "57.129.180.15"), ("South America", "216.238.113.7"),
+        ("Europe", "restreet-pt.duckdns.org"), ("South America", "216.238.113.7"),
     };
+    private static readonly Regex OnlineNameRegex = new(@"^[A-Za-z0-9][A-Za-z0-9 _-]{1,13}[A-Za-z0-9_-]\z", RegexOptions.Compiled);
 
     private static readonly string[] ProfileNames = { "Balanced (default)", "Quality (strong PCs)", "Performance (weak PCs)", "Custom" };
     private static readonly string[] ReadbackResolveModes = { "full", "some", "fast", "none" };
@@ -67,6 +70,7 @@ internal sealed partial class Launcher : IPageHost
     private Process? gameProcess;
     private string lastState = "";
     private volatile bool closing;
+    private string selectedServer = Regions[0].Address;
 
     public PageServer? Page { get; set; }
     public Action? CloseWindow { get; set; }
@@ -112,6 +116,8 @@ internal sealed partial class Launcher : IPageHost
         if (nativeBinary) fields["api"].Index = 1;
         if (deck) LoadDeckToml();
         PlayerKey.Sync(OnlineFiles());
+        if (LoadOnlineConfig()?.Server == "57.129.180.15") SwitchServer(Regions[0].Address);
+        if (LoadOnlineConfig() is { } onlineCfg && Regions.Any(r => r.Address == onlineCfg.Server)) selectedServer = onlineCfg.Server;
         UpdateEnabled();
         status = ReadyText();
     }
@@ -307,6 +313,7 @@ internal sealed partial class Launcher : IPageHost
     private void SwitchServer(string address)
     {
         if (gameRunning || !Regions.Any(r => r.Address == address)) return;
+        selectedServer = address;
         foreach (string path in OnlineFiles())
         {
             try
@@ -323,6 +330,46 @@ internal sealed partial class Launcher : IPageHost
         }
     }
 
+    private void SaveOnlineConfig(string rawName, string? server)
+    {
+        if (gameRunning)
+        {
+            Post(new { type = "onlineSaved", ok = false, note = "Close the game first." });
+            return;
+        }
+        string cleanName = rawName.Trim();
+        if (!OnlineNameRegex.IsMatch(cleanName))
+        {
+            Post(new { type = "onlineSaved", ok = false, note = "Choose an online name with 3 to 15 letters, numbers, spaces, _ or -." });
+            return;
+        }
+        string address = server != null && Regions.Any(r => r.Address == server) ? server : selectedServer;
+        selectedServer = address;
+        string key = LoadOnlineConfig()?.Key ?? "";
+        if (key.Length < 16) key = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        foreach (string path in OnlineFiles())
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                JsonObject obj = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new() : new();
+                obj["server"] = address;
+                obj["name"] = cleanName;
+                obj["key"] = key;
+                File.WriteAllText(path, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Post(new { type = "onlineSaved", ok = false, note = "Could not save online.json: " + ex.Message });
+                return;
+            }
+        }
+        PlayerKey.Sync(OnlineFiles());
+        lock (sync) status = ReadyText();
+        Post(new { type = "onlineSaved", ok = true, note = "Online profile saved." });
+        PushState(true);
+    }
+
     private readonly Dictionary<string, (int Ping, int Online)> serverInfo = new();
 
     private async Task PollServers()
@@ -335,8 +382,9 @@ internal sealed partial class Launcher : IPageHost
                 int ping = -1, online = -1;
                 try
                 {
+                    var ips = await System.Net.Dns.GetHostAddressesAsync(address).WaitAsync(TimeSpan.FromSeconds(3));
                     var watch = Stopwatch.StartNew();
-                    using (var tcp = new TcpClient()) { await tcp.ConnectAsync(address, 29812).WaitAsync(TimeSpan.FromSeconds(3)); }
+                    using (var tcp = new TcpClient()) { await tcp.ConnectAsync(ips, 29812).WaitAsync(TimeSpan.FromSeconds(3)); }
                     ping = (int)watch.ElapsedMilliseconds;
                     using var doc = JsonDocument.Parse(await http.GetStringAsync($"http://{address}:29812/v1/online"));
                     online = doc.RootElement.GetProperty("online").GetInt32();
@@ -410,6 +458,11 @@ internal sealed partial class Launcher : IPageHost
             case "perfShare": if (m.TryGetProperty("value", out var ps) && ps.ValueKind is JsonValueKind.True or JsonValueKind.False) { perfShare = ps.GetBoolean(); SaveSettings(); } return;
             case "controls": if (m.TryGetProperty("value", out var cv) && cv.ValueKind == JsonValueKind.Object) SetControls(cv); break;
             case "server": if (m.TryGetProperty("address", out var a)) SwitchServer(a.GetString() ?? ""); break;
+            case "onlineSave":
+                SaveOnlineConfig(
+                    m.TryGetProperty("name", out var nv) && nv.ValueKind == JsonValueKind.String ? nv.GetString() ?? "" : "",
+                    m.TryGetProperty("server", out var sv) && sv.ValueKind == JsonValueKind.String ? sv.GetString() : null);
+                return;
             case "keyCode": Post(new { type = "key", code = PlayerKey.RecoveryCode(OnlineFiles()) }); return;
             case "keyUse":
             {
@@ -453,24 +506,22 @@ internal sealed partial class Launcher : IPageHost
             var toggleState = toggles.ToDictionary(t => t.Key, t => (object)new { on = t.Value.On, enabled = t.Value.Enabled });
             toggleState["perfShare"] = new { on = perfShare, enabled = true };
             var online = LoadOnlineConfig();
-            object? onlineState = null;
-            if (online != null)
+            Dictionary<string, (int Ping, int Online)> info;
+            lock (serverInfo) info = new(serverInfo);
+            object onlineState = new
             {
-                Dictionary<string, (int Ping, int Online)> info;
-                lock (serverInfo) info = new(serverInfo);
-                onlineState = new
+                configured = online != null,
+                canEditName = true,
+                name = online?.Name ?? "",
+                server = online?.Server ?? selectedServer,
+                status = online == null ? "Not set up" : gameRunning ? "Playing" : toggles["onlineMode"].On ? "Ready to play online" : "Online is off",
+                servers = Regions.Select(r => new
                 {
-                    name = online.Value.Name,
-                    server = online.Value.Server,
-                    status = gameRunning ? "Playing" : toggles["onlineMode"].On ? "Ready to play online" : "Online is off",
-                    servers = Regions.Select(r => new
-                    {
-                        name = r.Name, address = r.Address,
-                        ping = info.TryGetValue(r.Address, out var s) ? s.Ping : -1,
-                        online = info.TryGetValue(r.Address, out var s2) ? s2.Online : -1,
-                    }).ToArray(),
-                };
-            }
+                    name = r.Name, address = r.Address,
+                    ping = info.TryGetValue(r.Address, out var s) ? s.Ping : -1,
+                    online = info.TryGetValue(r.Address, out var s2) ? s2.Online : -1,
+                }).ToArray(),
+            };
             string runner = nativeBinary ? "Native macOS (MoltenVK)" : wineRunners.FirstOrDefault()?.Name ?? "Wine";
             string exePath = nativeBinary ? Path.Combine(binaries, "fifastreet") : Path.Combine(binaries, "fifastreet.exe");
             json = JsonSerializer.Serialize(new

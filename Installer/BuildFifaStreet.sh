@@ -28,6 +28,8 @@ OUTPUT_DIR=""
 WORKSPACE=""
 ARCH=""
 JOBS=""
+ONLINE_NAME=""
+ONLINE_SERVER="restreet-pt.duckdns.org"
 SKIP_SDK_BUILD=0
 REBUILD_SDK=0
 
@@ -44,6 +46,8 @@ Options:
   --jobs <n>           Parallel build jobs (default: 4)
   --skip-sdk-build     Reuse existing ReXGlue SDK install if present (default when installed)
   --rebuild-sdk        Force rebuilding the ReXGlue SDK
+  --online-name <name> Configure online.json with this player name (3-15 chars)
+  --online-server <ip> Online server host (default: restreet-pt.duckdns.org)
   -h, --help           Show this help
 EOF
 }
@@ -58,6 +62,8 @@ while [[ $# -gt 0 ]]; do
         --jobs) JOBS="$2"; shift 2 ;;
         --skip-sdk-build) SKIP_SDK_BUILD=1; shift ;;
         --rebuild-sdk) REBUILD_SDK=1; shift ;;
+        --online-name) ONLINE_NAME="$2"; shift 2 ;;
+        --online-server) ONLINE_SERVER="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "ERROR: Unknown option: $1" >&2; usage; exit 1 ;;
     esac
@@ -291,6 +297,30 @@ fi
 
 if [[ ! -f "$BINARIES_DIR/fifastreet.toml" ]]; then
     cp "$SCRIPT_DIR/payload/Game/fifastreet.toml" "$BINARIES_DIR/fifastreet.toml"
+fi
+
+if [[ -n "$ONLINE_NAME" ]]; then
+    python3 - "$OUTPUT_DIR/online.json" "$BINARIES_DIR/online.json" "$ONLINE_SERVER" "$ONLINE_NAME" <<'PY'
+import json, os, re, secrets, sys
+root_json, bin_json, server, name = sys.argv[1:5]
+name = name.strip()
+if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 _-]{1,13}[A-Za-z0-9_-]\Z", name):
+    raise SystemExit("ERROR: --online-name must be 3 to 15 letters, numbers, spaces, _ or -.")
+key = secrets.token_hex(16)
+for path in (root_json, bin_json):
+    data = {}
+    if os.path.isfile(path):
+        try:
+            data = json.load(open(path, "r", encoding="utf-8"))
+        except Exception:
+            data = {}
+        key = data.get("key") or key
+    data["server"] = server
+    data["name"] = name
+    data["key"] = key
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+PY
 fi
 
 echo "[96%] Build complete: $OUTPUT_DIR"
