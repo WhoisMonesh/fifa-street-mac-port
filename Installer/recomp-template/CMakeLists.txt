@@ -17,6 +17,7 @@ include(generated/rexglue.cmake)
 # Sources
 set(FIFASTREET_SOURCES
     src/main.cpp
+    src/default_hooks.cpp
 )
 
 if(WIN32)
