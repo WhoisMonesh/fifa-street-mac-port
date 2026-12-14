@@ -274,6 +274,7 @@ done
 
 echo "[92%] Installing macOS binaries into $BINARIES_DIR..."
 mkdir -p "$BINARIES_DIR/Backends/Vulkan"
+rm -f "$BINARIES_DIR/fifastreet" "$BINARIES_DIR/"*.dylib "$BINARIES_DIR/Backends/Vulkan/"*.dylib
 cp -f "$BUILD_OUT/fifastreet" "$BINARIES_DIR/fifastreet"
 chmod +x "$BINARIES_DIR/fifastreet"
 cp -f "$BUILD_OUT/"*.dylib "$BINARIES_DIR/"
@@ -284,6 +285,7 @@ for lib in librexruntime.dylib librexgpu-xenos.dylib libTracyClient.dylib libvul
         cp -f "$SDK_INSTALL_DIR/lib/$lib" "$BINARIES_DIR/Backends/Vulkan/$lib"
     fi
 done
+codesign --force --sign - "$BINARIES_DIR/fifastreet" "$BINARIES_DIR/"*.dylib "$BINARIES_DIR/Backends/Vulkan/"*.dylib 2>/dev/null || true
 
 if [[ -d "$BUILD_OUT/vulkan" ]]; then
     mkdir -p "$BINARIES_DIR/vulkan"

@@ -77,6 +77,7 @@ internal sealed partial class Launcher
             if (!File.Exists(exe)) throw new InvalidOperationException("Binaries/fifastreet was not found.");
             graphicsApi = "Vulkan";
             startInfo = MacRunner.NativeStartInfo(exe, binaries);
+            startInfo.Environment["SDL_VIDEO_MAC_FULLSCREEN_SPACES"] = "0";
             targetGameRoot = gameRoot;
             targetLogFile = logFile;
         }
